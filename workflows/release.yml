@@ -1,0 +1,140 @@
+name: Next Release
+on:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: next-release-stack
+  cancel-in-progress: false
+jobs:
+  draft:
+    outputs:
+      tagged_sha: ${{ steps.stack.outputs.tagged_sha }}
+    environment: stack-admin
+    if: >-
+      (github.event_name == 'issues' && contains(fromJSON('["opened","reopened","edited","typed"]'), github.event.action) && github.event.issue.type.name == 'Next Release' && github.event.issue.state == 'open') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+      (github.event_name == 'pull_request_target' && github.event.pull_request.merged &&
+      github.event.pull_request.user.login == 'github-actions[bot]' &&
+      startsWith(github.event.pull_request.body, '<!-- next-release:v2 -->') &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      (startsWith(github.event.pull_request.head.ref, 'task/') || startsWith(github.event.pull_request.head.ref, 'release/')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      # bundle:js
+      - id: stack
+        env:
+          STACK_RULES_TOKEN: ${{ secrets.STACK_RULES_TOKEN }}
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { workflow } = await import(process.env.RUNNER_TEMP + '/central/scripts/release.mjs')
+            await workflow(github, context, 'release')
+      - if: always() && github.event_name == 'pull_request_target' && hashFiles('PR-README.md') != ''
+        run: mkdir -p output && cp PR-README.md output/README.md
+      - if: always() && github.event_name == 'pull_request_target' && hashFiles('output/README.md') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: PR-${{ github.event.number }}-merged
+          path: output/README.md
+      - name: Save verified release metadata
+        if: github.event_name == 'pull_request_target' && startsWith(github.event.pull_request.head.ref, 'release/') && github.event.pull_request.base.ref == github.event.repository.default_branch
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-metadata
+          path: nuget-release.json
+          if-no-files-found: error
+  nuget:
+    needs: draft
+    if: >-
+      github.event_name == 'pull_request_target' && github.event.pull_request.merged &&
+      needs.draft.outputs.tagged_sha != '' && github.event.pull_request.user.login == 'github-actions[bot]' &&
+      startsWith(github.event.pull_request.head.ref, 'release/') &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.draft.outputs.tagged_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-metadata
+          path: ${{ runner.temp }}/metadata
+      - uses: actions/setup-dotnet@v5
+        if: hashFiles('global.json') != ''
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-dotnet@v5
+        if: hashFiles('global.json') == ''
+        with:
+          dotnet-version: '10.0.x'
+      # bundle:pack
+      - name: Pack with .NET SDK
+        env:
+          NUGET_PROJECT: ${{ vars.NUGET_PROJECT }}
+        run: |
+          dir="$RUNNER_TEMP/metadata"
+          jq -ej '.description' "$dir/nuget-release.json" > "$dir/description.txt"
+          jq -ej '.readme' "$dir/nuget-release.json" > "$dir/Release.md"
+          dotnet pack ${NUGET_PROJECT:+"$NUGET_PROJECT"} -c Release \
+            -p:CustomAfterMicrosoftCommonTargets="$RUNNER_TEMP/central/Release.targets" \
+            -p:ReleaseMetadata="$dir" -p:PackageOutputPath="$RUNNER_TEMP/packages"
+          python3 "$RUNNER_TEMP/central/scripts/package.py" "$RUNNER_TEMP/packages" "$dir/nuget-release.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NuGet-PR-${{ github.event.number }}
+          path: ${{ runner.temp }}/packages/*.nupkg
+          if-no-files-found: error
+  publish:
+    needs: nuget
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NuGet-PR-${{ github.event.number }}
+          path: ${{ runner.temp }}/packages
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Exchange GitHub OIDC token for a temporary NuGet key
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish verified packages to NuGet.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          : "${NUGET_API_KEY:?NuGet login failed}"
+          shopt -s failglob
+          for package in "$RUNNER_TEMP"/packages/*.nupkg; do
+            dotnet nuget push "$package" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --no-symbols
+          done
+  finalize:
+    needs: [nuget, publish]
+    if: >-
+      !cancelled() && needs.nuget.result == 'success' &&
+      (needs.publish.result == 'success' || needs.publish.result == 'failure')
+    permissions:
+      actions: read
+      contents: write
+    uses: ./.github/workflows/finish.yml
+    with:
+      run_id: ${{ format('{0}', github.run_id) }}
+      publication_failed: ${{ needs.publish.result == 'failure' }}

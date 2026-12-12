@@ -16,7 +16,7 @@ export async function protect(call, base, target) {
       }},
       {type:'required_status_checks',parameters:{
         strict_required_status_checks_policy:true,
-        required_status_checks:['PR policy','dotnet test'].map(context=>({context,integration_id:15368}))
+        required_status_checks:['Review / PR policy','CI / dotnet test'].map(context=>({context,integration_id:15368}))
       }},
       {type:'required_linear_history'}, {type:'non_fast_forward'}, {type:'deletion'}
     ]

@@ -68,7 +68,7 @@ test('four tasks and retry',async()=>{
     assert.equal(current.base.ref,target)
     assert.equal(f.rules.length,1)
     assert.deepEqual(f.rules[0].conditions.ref_name.include,i===4?['~DEFAULT_BRANCH']:['~DEFAULT_BRANCH','refs/heads/'+target])
-    assert.deepEqual(f.rules[0].rules[1].parameters.required_status_checks.map(x=>x.context),['PR policy','dotnet test'])
+    assert.deepEqual(f.rules[0].rules[1].parameters.required_status_checks.map(x=>x.context),['Review / PR policy','CI / dotnet test'])
     assert.equal(current.head.ref,i===4?'release/500':'task/500-'+(i+1))
     assert.ok(current.draft)
     current.state='closed'

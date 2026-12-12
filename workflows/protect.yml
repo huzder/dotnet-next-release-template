@@ -1,0 +1,26 @@
+name: Protect default branch
+on:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: next-release-stack
+  cancel-in-progress: false
+jobs:
+  protect:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    environment: stack-admin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # bundle:js
+      - env:
+          MAIN_APPROVER: ${{ vars.MAIN_APPROVER }}
+          STACK_RULES_TOKEN: ${{ secrets.STACK_RULES_TOKEN }}
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { workflow } = await import(process.env.RUNNER_TEMP + '/central/scripts/release.mjs')
+            await workflow(github, context, 'protect')

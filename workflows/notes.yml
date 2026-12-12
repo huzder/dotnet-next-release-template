@@ -1,0 +1,35 @@
+name: PR policy checks
+on:
+  workflow_call:
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  notes:
+    name: PR policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          fetch-depth: 0
+      # bundle:js
+      - id: policy
+        env:
+          MAIN_APPROVER: ${{ vars.MAIN_APPROVER }}
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { workflow } = await import(process.env.RUNNER_TEMP + '/central/scripts/release.mjs')
+            await workflow(github, context, 'notes')
+      - if: steps.policy.outputs.managed == 'true'
+        run: |
+          mkdir -p output
+          cp PR-README.md output/README.md
+      - if: steps.policy.outputs.managed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PR-${{ github.event.pull_request.number }}-README
+          path: output/README.md
