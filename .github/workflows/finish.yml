@@ -1,13 +1,5 @@
 name: Finalize NuGet release
 on:
-  workflow_call:
-    inputs:
-      run_id:
-        type: string
-        required: true
-      publication_failed:
-        type: boolean
-        default: false
   workflow_dispatch:
     inputs:
       run_id:
@@ -18,78 +10,8 @@ permissions:
   actions: read
   contents: write
 jobs:
-  finish:
-    if: github.event_name == 'pull_request_target' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    concurrency: finalize-${{ inputs.run_id }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Verify source workflow
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.run_id }}
-        run: |
-          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e '.path == ".github/workflows/release.yml" and .event == "pull_request_target"'
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.run_id }}
-          pattern: '{release-metadata,NuGet-PR-*}'
-          path: ${{ runner.temp }}/release-files
-      - name: Verify the package and prepare notes
-        if: ${{ !inputs.publication_failed }}
-        env:
-          ATTEMPTS: ${{ github.event_name == 'workflow_dispatch' && '10' || '1' }}
-        run: |
-          root="$RUNNER_TEMP/release-files"
-          data="$root/release-metadata/nuget-release.json"
-          pr=$(jq -er '.pr | numbers' "$data")
-          python3 .github/scripts/package.py "$root/NuGet-PR-$pr" "$data" "$ATTEMPTS" > "$RUNNER_TEMP/notes.md"
-      - name: Publish the matching draft with GitHub CLI
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PUBLICATION_FAILED: ${{ inputs.publication_failed || false }}
-          SOURCE_RUN: ${{ inputs.run_id }}
-        run: |
-          data="$RUNNER_TEMP/release-files/release-metadata/nuget-release.json"
-          tag=$(jq -er '.tag' "$data")
-          issue=$(jq -er '.issue | numbers' "$data")
-          notes="$RUNNER_TEMP/notes.md"
-          git check-ref-format "refs/tags/$tag"
-          [[ "$tag" != -* ]]
-          [[ "$(git rev-parse --verify "refs/tags/$tag")" == "$(jq -er '.revision' "$data")" ]]
-          gh release view "$tag" --json body,isDraft,isPrerelease,url > "$RUNNER_TEMP/draft.json"
-          draft="$RUNNER_TEMP/draft.json"
-          marker="<!-- nuget-prerelease:$issue -->"
-          if jq -e '.isDraft' "$draft" >/dev/null; then
-            jq -e --arg issue "$issue" '.body | startswith("<!-- next-release:v2 -->\n<!-- issue:" + $issue + " -->")' "$draft" >/dev/null
-          elif ! jq -e --arg marker "$marker" '.isPrerelease and (.body | split("\n") | index($marker) != null)' "$draft" >/dev/null; then
-            # Never downgrade or overwrite a published release.
-            jq -er 'select(.isPrerelease == false) | .url' "$draft" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if [[ "$PUBLICATION_FAILED" == true ]]; then
-            jq -ej '.readme' "$data" > "$notes"
-            printf '\n\n> Публикация на NuGet.org не завершена.\n\n%s' "$marker" >> "$notes"
-            if jq -e '.isDraft' "$draft" >/dev/null; then
-              gh release edit "$tag" --draft=false --prerelease --latest=false --notes-file "$notes"
-            fi
-          elif [[ ! -s "$notes" ]]; then
-            pending="<!-- nuget-run:$SOURCE_RUN -->"
-            jq -r '.body' "$draft" > "$notes"
-            if ! grep -Fxq "$pending" "$notes"; then
-              printf "%s" "$pending" >> "$notes"
-              gh release edit "$tag" --notes-file "$notes"
-            fi
-            echo "NuGet.org ещё не подтвердил доступность пакета." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          else
-            gh release edit "$tag" --draft=false --prerelease=false --notes-file "$notes"
-          fi
-          gh release view "$tag" --json body,isDraft,isPrerelease,url |
-            jq -er --rawfile expected "$notes" --argjson pre "$PUBLICATION_FAILED" 'select(.isDraft == false and .isPrerelease == $pre and .body == $expected) | .url' >> "$GITHUB_STEP_SUMMARY"
+  run:
+    name: Finalize
+    uses: huzder/dotnet-next-release-template/.github/workflows/finish.yml@automation
+    with:
+      run_id: ${{ inputs.run_id }}

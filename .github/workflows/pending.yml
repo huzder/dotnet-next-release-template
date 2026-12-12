@@ -6,26 +6,6 @@ permissions:
   actions: read
   contents: write
 jobs:
-  pending:
-    runs-on: ubuntu-latest
-    outputs:
-      runs: ${{ steps.find.outputs.runs }}
-    steps:
-      - id: find
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -o pipefail
-          runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -sc '[.[][] | select(.draft or .prerelease) | (.body // "") | select(startswith("<!-- next-release:v2 -->") or contains("<!-- nuget-prerelease:")) | capture("<!-- nuget-run:(?<run>[0-9]+) -->$").run] | unique')
-          echo "runs=$runs" >> "$GITHUB_OUTPUT"
-  check:
-    needs: pending
-    if: needs.pending.outputs.runs != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        run_id: ${{ fromJSON(needs.pending.outputs.runs) }}
-    uses: ./.github/workflows/finish.yml
-    with:
-      run_id: ${{ matrix.run_id }}
+  run:
+    name: Pending
+    uses: huzder/dotnet-next-release-template/.github/workflows/pending.yml@automation
