@@ -1,0 +1,47 @@
+name: Configure a template repository
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      apply:
+        type: boolean
+        default: false
+permissions: {}
+concurrency:
+  group: setup-${{ inputs.target }}
+  cancel-in-progress: false
+jobs:
+  configure:
+    if: >-
+      github.repository == 'huzder/dotnet-next-release-template' &&
+      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
+      github.actor == 'huzder' && github.triggering_actor == 'huzder'
+    environment: repository-setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # bundle:setup
+      - name: Configure the selected repository
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          TARGET: ${{ inputs.target }}
+          APPLY: ${{ inputs.apply }}
+          INITIATOR: ${{ github.triggering_actor }}
+        with:
+          github-token: ${{ secrets.GH_SETUP_TOKEN }}
+          script: |
+            const { setup } = await import(process.env.RUNNER_TEMP + '/central/scripts/setup.mjs')
+            const request = async (path, method, data) =>
+              (await github.request(method+' '+path, data ? {data} : {})).data
+            const log = line => core.summary.addRaw(line, true).addEOL()
+            try {
+              await setup(request, {
+                repository: process.env.GITHUB_REPOSITORY, actor: context.actor,
+                triggering: process.env.INITIATOR, ref: context.ref,
+                target: process.env.TARGET, apply: process.env.APPLY === 'true'
+              }, log)
+            } finally {
+              await core.summary.write()
+            }
