@@ -9,7 +9,7 @@ jobs:
     name: dotnet test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@v5
@@ -20,5 +20,35 @@ jobs:
         if: hashFiles('global.json') == ''
         with:
           dotnet-version: '10.0.x'
-      - run: dotnet test
+      - name: Test the template's workflow references
+        if: github.repository == 'huzder/dotnet-next-release-template'
+        run: |
+          tests="$RUNNER_TEMP/TemplateChecks"
+          dotnet new xunit --no-restore -o "$tests"
+          cat > "$tests/UnitTest1.cs" <<'CS'
+          using Xunit;
+
+          public class TemplateChecks
+          {
+              [Theory]
+              [InlineData("release")]
+              [InlineData("dotnet")]
+              [InlineData("notes")]
+              [InlineData("protect")]
+              [InlineData("finish")]
+              [InlineData("pending")]
+              public void UsesCentralWorkflow(string name)
+              {
+                  var dir = Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!, ".github");
+                  var yaml = File.ReadAllText(Path.Combine(dir, "workflows", name + ".yml"));
+                  Assert.Contains($"uses: huzder/dotnet-next-release-template/.github/workflows/{name}.yml@automation", yaml);
+                  Assert.DoesNotContain("secrets: inherit", yaml);
+                  Assert.DoesNotContain("steps:", yaml);
+              }
+          }
+          CS
+          dotnet test "$tests"
+      - name: Test .NET project
+        if: github.repository != 'huzder/dotnet-next-release-template'
         working-directory: ${{ vars.DOTNET_TEST_DIRECTORY || '.' }}
+        run: dotnet test
