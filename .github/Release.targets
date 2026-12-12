@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <PackageDescription>$([System.IO.File]::ReadAllText('$(ReleaseMetadata)/description.txt'))</PackageDescription>
+    <PackageReleaseNotes>$(PackageDescription)</PackageReleaseNotes>
+    <PackageReadmeFile>Release.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(ReleaseMetadata)/Release.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>
