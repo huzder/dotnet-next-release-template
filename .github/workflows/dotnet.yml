@@ -5,19 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
-    name: dotnet test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v5
-        if: hashFiles('global.json') != ''
-        with:
-          global-json-file: global.json
-      - uses: actions/setup-dotnet@v5
-        if: hashFiles('global.json') == ''
-        with:
-          dotnet-version: '10.0.x'
-      - run: dotnet test
+  run:
+    name: CI
+    uses: huzder/dotnet-next-release-template/.github/workflows/dotnet.yml@automation
